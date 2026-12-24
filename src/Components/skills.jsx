@@ -80,9 +80,9 @@ export default function SkillsSection() {
 
       {/* Skills grid */}
       {activeTab === "skills" && (
-        <div className="grid grid-cols-2 gap-px bg-[var(--border-subtle)] sm:grid-cols-3 lg:grid-cols-5">
+        <ul id="skills-panel" className="grid grid-cols-2 gap-px bg-[var(--border-subtle)] sm:grid-cols-3 lg:grid-cols-5">
           {skills.map((skill) => (
-            <div
+            <li
               key={skill.name}
               className="flex items-center gap-3 bg-[var(--surface)] px-4 py-4 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
               style={{
@@ -99,19 +99,19 @@ export default function SkillsSection() {
                 {skill.icon}
               </span>
               {skill.name}
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       {activeTab === "education" && (
-        <div className="py-2">
+        <div id="education-panel" className="py-2">
           <Education />
         </div>
       )}
 
       {activeTab === "certificates" && (
-        <div className="py-2">
+        <div id="certificates-panel" className="py-2">
           <Sertif />
         </div>
       )}

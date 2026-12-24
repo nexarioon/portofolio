@@ -134,6 +134,7 @@ export default function ExpandableCardDemo() {
 
       {/* Card grid */}
       <ul
+        id="projects"
         className="mx-auto grid w-full grid-cols-1 gap-px bg-[var(--border-subtle)] sm:grid-cols-2 lg:grid-cols-3"
         style={{ border: "1px solid var(--border-subtle)" }}
       >
