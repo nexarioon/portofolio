@@ -3,7 +3,7 @@ import Home from "./Home";
 import About from "./About";
 import Porto from "./Porto";
 import NavbarComponent from "./NavbarComponent";
-import Cannon from "./Cannon";
+import Arsenal from "./Arsenal";
 
 const Body = () => (
   <div
@@ -21,7 +21,7 @@ const Body = () => (
       <Porto />
     </main>
     <Footer />
-    <Cannon />
+    <Arsenal />
   </div>
 );
 
