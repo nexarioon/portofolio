@@ -1,99 +1,38 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { IconRestore } from "@tabler/icons-react";
-import { WEAPONS } from "./weapons";
+import { BREAKABLE, burst, centerOf, holeAt, holesCss, prefersReducedMotion, selectorFor } from "./damage";
+import Goblin from "./Goblin";
+import { WEAPONS, createBeam, dropEmber } from "./weapons";
 
 const STORAGE_KEY = "portfolio-weapon-damage";
-const TARGETS = ":is(h1, h2, h3, p, a, button, img, li)";
-// Outermost match only, so a hole in a card cuts through everything on it.
-const BREAKABLE = `${TARGETS}:not(${TARGETS} *)`;
-const SHARDS = 6;
-const BURST_RADIUS = 18;
+const MAX_GOBLINS = 5;
+const BURN_STEP = 6;
+const BURN_GRID = 3;
+const BURN_INTERVAL_MS = 80;
 
-const AIM_CSS = `
+const aimCss = (weapon) => `
+  :is(main, footer) {
+    user-select: none;
+    -webkit-touch-callout: none;
+    ${WEAPONS[weapon].holdable ? "touch-action: none;" : ""}
+  }
   :is(main, footer), :is(main, footer) * { cursor: crosshair !important; }
-  :is(main, footer) ${BREAKABLE}:hover {
+  ${BREAKABLE}:hover {
     outline: 1px dashed var(--ibm-text-accent);
     outline-offset: -1px;
   }
 `;
 
-// Damage is kept as selectors rather than DOM changes so it survives React
-// re-renders and reloads. Paths start at the nearest id.
-function selectorFor(element) {
-  if (element.id) return `#${element.id}`;
-  const parent = element.parentElement;
-  const position = [...parent.children].indexOf(element) + 1;
-  return `${selectorFor(parent)} > :nth-child(${position})`;
-}
+const pointOf = ({ clientX, clientY }) => ({ x: clientX, y: clientY });
 
-function holesCss([selector, holes]) {
-  const circles = holes.flatMap(({ weapon, x, y }) =>
-    WEAPONS[weapon].mark.map(
-      ([dx, dy, radius]) =>
-        `radial-gradient(circle ${radius}px at calc(${x}% + ${dx}px) calc(${y}% + ${dy}px), transparent 95%, black)`
-    )
-  );
-  return `${selector} { mask: ${circles.join(", ")}; mask-composite: intersect; }`;
-}
-
-function centerOf(element) {
-  const { left, top, width, height } = element.getBoundingClientRect();
-  return { x: left + width / 2, y: top + height / 2 };
-}
-
-function burst(layer, element, hole) {
-  const { left, top, width, height } = element.getBoundingClientRect();
-  const { color, font, textAlign, mask } = getComputedStyle(element);
-  const x = (hole.x / 100) * width;
-  const y = (hole.y / 100) * height;
-
-  const ring = document.createElement("span");
-  ring.className = "absolute size-10 rounded-full border-2 border-[var(--ibm-text-accent)]";
-  ring.style.left = `${left + x - 20}px`;
-  ring.style.top = `${top + y - 20}px`;
-  layer.append(ring);
-  ring.animate({ scale: [0.3, 1.3], opacity: [1, 0] }, { duration: 300, easing: "ease-out" })
-    .onfinish = () => ring.remove();
-
-  const rim = (turn) => {
-    const angle = turn * 2 * Math.PI;
-    return `${x + BURST_RADIUS * Math.cos(angle)}px ${y + BURST_RADIUS * Math.sin(angle)}px`;
-  };
-
-  for (let i = 0; i < SHARDS; i++) {
-    const shard = element.cloneNode(true);
-    Object.assign(shard.style, {
-      position: "absolute",
-      inset: "auto",
-      left: `${left}px`,
-      top: `${top}px`,
-      width: `${width}px`,
-      height: `${height}px`,
-      maxWidth: "none",
-      margin: "0",
-      color,
-      font,
-      textAlign,
-      mask,
-      clipPath: `polygon(${x}px ${y}px, ${rim(i / SHARDS)}, ${rim((i + 1) / SHARDS)})`,
-      transformOrigin: `${x}px ${y}px`,
-    });
-    layer.append(shard);
-
-    const drift = Math.cos(((i + 0.5) / SHARDS) * 2 * Math.PI) * 36;
-    const hop = 20 + Math.random() * 24;
-    const spin = (Math.random() - 0.5) * 360;
-    shard.animate(
-      [
-        { transform: "none", easing: "ease-out" },
-        { transform: `translate(${drift}px, ${-hop}px) rotate(${spin / 2}deg)`, opacity: 1, offset: 0.35, easing: "ease-in" },
-        { transform: `translate(${drift * 2}px, 90px) rotate(${spin}deg)`, opacity: 0 },
-      ],
-      750
-    ).onfinish = () => shard.remove();
+function addHoles(damage, hits) {
+  const next = { ...damage };
+  for (const { selector, hole } of hits) {
+    const holes = next[selector] ?? [];
+    const isRepeat = holes.some(({ weapon, x, y }) => weapon === hole.weapon && x === hole.x && y === hole.y);
+    if (!isRepeat) next[selector] = [...holes, hole];
   }
-
-  element.animate({ rotate: ["0deg", "1.2deg", "-0.8deg", "0.4deg", "0deg"] }, 350);
+  return next;
 }
 
 function WeaponIcon({ weapon, aimRef }) {
@@ -106,9 +45,22 @@ function WeaponIcon({ weapon, aimRef }) {
   );
 }
 
+function GoblinFace() {
+  return (
+    <svg width="32" height="32" viewBox="-16 -16 32 32" aria-hidden="true">
+      <path d="M-9 -3 L-15 -7 L-9 5 Z M9 -3 L15 -7 L9 5 Z" fill="#24a148" />
+      <ellipse rx="10" ry="9" fill="#42be65" />
+      <circle cx="-4" cy="-2" r="1.5" fill="#161616" />
+      <circle cx="4" cy="-2" r="1.5" fill="#161616" />
+      <path d="M-4 3 Q0 6 4 3" fill="none" stroke="#161616" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export default function Arsenal() {
   const [armed, setArmed] = useState(false);
   const [weapon, setWeapon] = useState("cannon");
+  const [goblins, setGoblins] = useState([]);
   const [damage, setDamage] = useState(
     () => JSON.parse(sessionStorage.getItem(STORAGE_KEY)) ?? {}
   );
@@ -120,8 +72,23 @@ export default function Arsenal() {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(damage));
   }, [damage]);
 
+  const goblinHit = useCallback((target, hole) => {
+    if (!prefersReducedMotion()) burst(layerRef.current, target, hole);
+    setDamage((current) => addHoles(current, [{ selector: selectorFor(target), hole }]));
+  }, []);
+
+  const dismissGoblin = useCallback((id) => {
+    setGoblins((current) => current.filter((goblin) => goblin !== id));
+  }, []);
+
+  const repair = () => {
+    setDamage({});
+    setGoblins([]);
+  };
+
   useEffect(() => {
     if (!armed) return;
+    const { attack, holdable } = WEAPONS[weapon];
 
     const aim = ({ x, y }) => {
       const origin = centerOf(buttonRef.current);
@@ -132,19 +99,14 @@ export default function Arsenal() {
 
     const fire = async (target, impact) => {
       const selector = selectorFor(target);
-      const { left, top, width, height } = target.getBoundingClientRect();
-      const hole = {
-        weapon,
-        x: ((impact.x - left) / width) * 100,
-        y: ((impact.y - top) / height) * 100,
-      };
+      const hole = holeAt(weapon, target, impact);
       aim(impact);
 
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!prefersReducedMotion()) {
         buttonRef.current.animate({ scale: [1, 0.85, 1.08, 1] }, 260);
         const icon = aimRef.current.ownerSVGElement.cloneNode(true);
         icon.firstElementChild.removeAttribute("style");
-        await WEAPONS[weapon].attack({
+        await attack({
           layer: layerRef.current,
           from: centerOf(buttonRef.current),
           to: impact,
@@ -152,36 +114,101 @@ export default function Arsenal() {
         });
         burst(layerRef.current, target, hole);
       }
-      setDamage((current) => ({
-        ...current,
-        [selector]: [...(current[selector] ?? []), hole],
-      }));
+      setDamage((current) => addHoles(current, [{ selector, hole }]));
     };
 
-    const onPointerMove = (event) => aim({ x: event.clientX, y: event.clientY });
+    // The laser burn in progress: { beam, at, timer }.
+    let burn = null;
+
+    const scorch = (points) => {
+      const hits = points.flatMap((point) => {
+        const target = document.elementFromPoint(point.x, point.y)?.closest(BREAKABLE);
+        return target
+          ? [{ selector: selectorFor(target), hole: holeAt(weapon, target, point, BURN_GRID) }]
+          : [];
+      });
+      if (hits.length > 0) setDamage((current) => addHoles(current, hits));
+    };
+
+    const flicker = () => {
+      const angle = Math.random() * 2 * Math.PI;
+      const reach = Math.random() * 12;
+      scorch([{ x: burn.at.x + Math.cos(angle) * reach, y: burn.at.y + Math.sin(angle) * reach }]);
+      if (!prefersReducedMotion()) dropEmber(layerRef.current, burn.at);
+    };
+
+    const startBurn = (event) => {
+      if (event.button !== 0 || !event.target.closest("main, footer")) return;
+      stopBurn();
+      const at = pointOf(event);
+      aim(at);
+      burn = { beam: createBeam(layerRef.current), at, timer: setInterval(flicker, BURN_INTERVAL_MS) };
+      burn.beam.point(centerOf(buttonRef.current), at);
+      scorch([at]);
+    };
+
+    const moveBurn = (to) => {
+      const { at, beam } = burn;
+      const steps = Math.ceil(Math.hypot(to.x - at.x, to.y - at.y) / BURN_STEP);
+      scorch(
+        Array.from({ length: steps }, (_, i) => ({
+          x: at.x + ((to.x - at.x) * (i + 1)) / steps,
+          y: at.y + ((to.y - at.y) * (i + 1)) / steps,
+        }))
+      );
+      beam.point(centerOf(buttonRef.current), to);
+      burn.at = to;
+    };
+
+    const stopBurn = () => {
+      if (!burn) return;
+      clearInterval(burn.timer);
+      burn.beam.fade();
+      burn = null;
+    };
+
+    const onPointerMove = (event) => {
+      const point = pointOf(event);
+      aim(point);
+      if (burn) moveBurn(point);
+    };
 
     const onClick = (event) => {
       if (!event.target.closest("main, footer")) return;
       event.preventDefault();
       event.stopPropagation();
 
-      const target = event.target.closest(BREAKABLE);
-      if (!target) return;
       const fromKeyboard = event.detail === 0;
-      fire(target, fromKeyboard ? centerOf(target) : { x: event.clientX, y: event.clientY });
+      if (holdable && !fromKeyboard) return;
+      const target = event.target.closest(BREAKABLE);
+      if (target) fire(target, fromKeyboard ? centerOf(target) : pointOf(event));
     };
 
     const onKeyDown = (event) => {
       if (event.key === "Escape") setArmed(false);
     };
 
-    document.addEventListener("pointermove", onPointerMove);
-    document.addEventListener("click", onClick, true);
-    document.addEventListener("keydown", onKeyDown);
+    // Dragging an image or opening the long-press menu would cut the burn short.
+    const keepBurning = (event) => {
+      if (burn) event.preventDefault();
+    };
+
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    document.addEventListener("pointermove", onPointerMove, { signal });
+    document.addEventListener("click", onClick, { capture: true, signal });
+    document.addEventListener("keydown", onKeyDown, { signal });
+    if (holdable) {
+      document.addEventListener("pointerdown", startBurn, { signal });
+      document.addEventListener("pointerup", stopBurn, { signal });
+      document.addEventListener("pointercancel", stopBurn, { signal });
+      window.addEventListener("blur", stopBurn, { signal });
+      document.addEventListener("dragstart", keepBurning, { signal });
+      document.addEventListener("contextmenu", keepBurning, { signal });
+    }
     return () => {
-      document.removeEventListener("pointermove", onPointerMove);
-      document.removeEventListener("click", onClick, true);
-      document.removeEventListener("keydown", onKeyDown);
+      listeners.abort();
+      stopBurn();
     };
   }, [armed, weapon]);
 
@@ -189,7 +216,7 @@ export default function Arsenal() {
     <>
       <style>
         {Object.entries(damage).map(holesCss).join("\n")}
-        {armed && AIM_CSS}
+        {armed && aimCss(weapon)}
       </style>
 
       <div
@@ -198,11 +225,17 @@ export default function Arsenal() {
         className="pointer-events-none fixed inset-0 z-30 overflow-hidden text-[var(--text-primary)]"
       />
 
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
+        {goblins.map((id) => (
+          <Goblin key={id} id={id} onHit={goblinHit} onLeave={dismissGoblin} />
+        ))}
+      </div>
+
       <div className="fixed bottom-16 right-4 z-30 flex flex-col items-end gap-2 text-[var(--text-primary)]">
         {armed && (
           <div
             role="group"
-            aria-label="Choose a weapon"
+            aria-label="Weapons and goblins"
             className="flex border border-[var(--border-subtle)] bg-[var(--surface)]"
           >
             {Object.entries(WEAPONS).map(([id, { label }]) => (
@@ -218,13 +251,23 @@ export default function Arsenal() {
                 <WeaponIcon weapon={id} />
               </button>
             ))}
+            <button
+              type="button"
+              aria-label="Release a goblin"
+              title="Release a goblin"
+              disabled={goblins.length >= MAX_GOBLINS}
+              onClick={() => setGoblins((current) => [...current, crypto.randomUUID()])}
+              className="inline-flex h-12 w-12 items-center justify-center border-l border-[var(--border-subtle)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            >
+              <GoblinFace />
+            </button>
           </div>
         )}
         <div className="flex border border-[var(--border-subtle)] bg-[var(--surface)]">
           {Object.keys(damage).length > 0 && (
             <button
               type="button"
-              onClick={() => setDamage({})}
+              onClick={repair}
               className="inline-flex h-12 items-center gap-2 border-r border-[var(--border-subtle)] px-4 text-sm hover:bg-[var(--surface-hover)]"
             >
               <IconRestore size={18} stroke={1.5} /> Repair

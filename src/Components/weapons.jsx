@@ -1,3 +1,5 @@
+import { MARKS } from "./damage";
+
 function spawn(layer, node, className, style) {
   node.setAttribute("class", `absolute ${className}`);
   Object.assign(node.style, style);
@@ -34,28 +36,36 @@ function lobBall({ layer, from, to }) {
 
 function scatterPellets({ layer, from, to }) {
   return Promise.all(
-    PELLETS.map(([dx, dy]) =>
+    MARKS.shotgun.map(([dx, dy]) =>
       fly(spawnBall(layer, 5), from, { x: to.x + dx, y: to.y + dy }, { duration: 220 })
     )
   );
 }
 
-function shineBeam({ layer, from, to }) {
-  const angle = Math.atan2(to.y - from.y, to.x - from.x);
-  const beam = spawn(layer, document.createElement("span"), "h-[3px] origin-left bg-[var(--ibm-text-accent)]", {
-    left: `${from.x}px`,
-    top: `${from.y - 1.5}px`,
-    width: `${Math.hypot(to.x - from.x, to.y - from.y)}px`,
-  });
-  const rotate = `rotate(${angle}rad)`;
-  const extend = beam.animate(
-    { transform: [`${rotate} scaleX(0)`, `${rotate} scaleX(1)`] },
-    { duration: 120, fill: "forwards" }
-  );
-  extend.onfinish = () => {
-    beam.animate({ opacity: [1, 0] }, 220).onfinish = () => beam.remove();
+export function createBeam(layer) {
+  const beam = spawn(layer, document.createElement("span"), "left-0 top-0 h-[3px] origin-left bg-[var(--ibm-text-accent)]", {});
+  return {
+    point(from, to) {
+      const angle = Math.atan2(to.y - from.y, to.x - from.x);
+      beam.style.width = `${Math.hypot(to.x - from.x, to.y - from.y)}px`;
+      beam.style.transform = `translate(${from.x}px, ${from.y}px) rotate(${angle}rad)`;
+    },
+    fade() {
+      beam.animate({ opacity: [1, 0] }, 180).onfinish = () => beam.remove();
+    },
   };
-  return extend.finished;
+}
+
+export function dropEmber(layer, { x, y }) {
+  const drift = (Math.random() - 0.5) * 40;
+  fly(spawnBall(layer, 4), { x, y }, { x: x + drift, y: y + 50 }, { bend: { x: 0, y: -30 }, duration: 400 });
+}
+
+async function shineBeam({ layer, from, to }) {
+  const beam = createBeam(layer);
+  beam.point(from, to);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  beam.fade();
 }
 
 // The offsets put the bottom of the hammer head on the target, pivoting at the handle's end.
@@ -93,21 +103,9 @@ async function throwBoomerang({ layer, from, to, icon }) {
   fly(boomerang(), to, from, curve(to, from));
 }
 
-const PELLETS = [
-  [0, 1, 4],
-  [-13, -7, 3.5],
-  [11, -10, 3],
-  [15, 7, 3.5],
-  [-8, 13, 3],
-  [4, 16, 2.5],
-  [-2, -16, 3],
-];
-
-const SPOKES = [0.3, 1.5, 2.6, 3.9, 5.2];
-
-// `mark` lists the overlapping circles [x, y, radius] in px that make up one hole.
 // Icons point right. Only `icon` turns to follow the pointer; `base` stays put.
-// `attack` resolves at the moment of impact.
+// `attack` resolves at the moment of impact. A `holdable` weapon burns for as long
+// as the pointer is down and only uses `attack` for the keyboard.
 export const WEAPONS = {
   cannon: {
     label: "Cannon",
@@ -118,40 +116,27 @@ export const WEAPONS = {
         <circle cy="5" r="1.5" />
       </>
     ),
-    mark: [[0, 0, 13], [9, -6, 8], [-8, 7, 8], [6, 9, 7], [-7, -8, 6]],
     attack: lobBall,
   },
   shotgun: {
     label: "Shotgun",
     icon: <path d="M-3 -4 H13 V-1.5 H-3 Z M-1 -0.5 H9 V2 H-1 Z M-4 -4 V2 L-12 6 L-13 1 Z" />,
-    mark: PELLETS,
     attack: scatterPellets,
   },
   laser: {
     label: "Laser",
     icon: <path d="M-9 -5 H5 V-3 H8 V-5 H10 V-2.5 H13 V-0.5 H10 V2 H8 V0 H5 V2 H-2 L-4 9 H-9 L-7 2 H-9 Z" />,
-    mark: [-20, -15, -10, -5, 0, 5, 10, 15, 20].map((x) => [x, x * -0.35, 3.5]),
     attack: shineBeam,
+    holdable: true,
   },
   hammer: {
     label: "Hammer",
     icon: <path d="M-12 -1.5 H4 V-9 H12 V9 H4 V1.5 H-12 Z" />,
-    mark: [
-      [0, 0, 8],
-      ...SPOKES.flatMap((angle) =>
-        [[10, 4], [16, 2.5]].map(([reach, radius]) => [
-          Math.cos(angle) * reach,
-          Math.sin(angle) * reach,
-          radius,
-        ])
-      ),
-    ],
     attack: swingHammer,
   },
   boomerang: {
     label: "Boomerang",
     icon: <path d="M-8 -11 C2 -10 11 -6 11 0 C11 6 2 10 -8 11 C-11 11 -11 7 -8 6 C-2 4 2 3 2 0 C2 -3 -2 -4 -8 -6 C-11 -7 -11 -11 -8 -11 Z" />,
-    mark: [[-14, 9, 3], [-10, 3, 5], [-4, -2, 6.5], [4, -3, 6.5], [11, 1, 5], [15, 7, 3]],
     attack: throwBoomerang,
   },
 };
