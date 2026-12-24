@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconRestore } from "@tabler/icons-react";
-import { BREAKABLE, burst, centerOf, holeAt, holesCss, prefersReducedMotion, selectorFor } from "./damage";
-import Goblin from "./Goblin";
+import {
+  BREAKABLE,
+  FALLEN,
+  burst,
+  centerOf,
+  crumble,
+  damageCss,
+  holeAt,
+  prefersReducedMotion,
+  selectorFor,
+} from "./damage";
+import Horde from "./Horde";
 import { WEAPONS, createBeam, dropEmber } from "./weapons";
 
 const STORAGE_KEY = "portfolio-weapon-damage";
-const MAX_GOBLINS = 5;
 const BURN_STEP = 6;
 const BURN_GRID = 3;
 const BURN_INTERVAL_MS = 80;
@@ -29,6 +38,7 @@ function addHoles(damage, hits) {
   const next = { ...damage };
   for (const { selector, hole } of hits) {
     const holes = next[selector] ?? [];
+    if (holes === FALLEN) continue;
     const isRepeat = holes.some(({ weapon, x, y }) => weapon === hole.weapon && x === hole.x && y === hole.y);
     if (!isRepeat) next[selector] = [...holes, hole];
   }
@@ -60,7 +70,7 @@ function GoblinFace() {
 export default function Arsenal() {
   const [armed, setArmed] = useState(false);
   const [weapon, setWeapon] = useState("cannon");
-  const [goblins, setGoblins] = useState([]);
+  const [raided, setRaided] = useState(false);
   const [damage, setDamage] = useState(
     () => JSON.parse(sessionStorage.getItem(STORAGE_KEY)) ?? {}
   );
@@ -77,13 +87,16 @@ export default function Arsenal() {
     setDamage((current) => addHoles(current, [{ selector: selectorFor(target), hole }]));
   }, []);
 
-  const dismissGoblin = useCallback((id) => {
-    setGoblins((current) => current.filter((goblin) => goblin !== id));
+  const goblinCollapse = useCallback((target) => {
+    if (!prefersReducedMotion()) crumble(layerRef.current, target);
+    setDamage((current) => ({ ...current, [selectorFor(target)]: FALLEN }));
   }, []);
+
+  const endRaid = useCallback(() => setRaided(false), []);
 
   const repair = () => {
     setDamage({});
-    setGoblins([]);
+    setRaided(false);
   };
 
   useEffect(() => {
@@ -215,7 +228,7 @@ export default function Arsenal() {
   return (
     <>
       <style>
-        {Object.entries(damage).map(holesCss).join("\n")}
+        {Object.entries(damage).map(damageCss).join("\n")}
         {armed && aimCss(weapon)}
       </style>
 
@@ -225,11 +238,7 @@ export default function Arsenal() {
         className="pointer-events-none fixed inset-0 z-30 overflow-hidden text-[var(--text-primary)]"
       />
 
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
-        {goblins.map((id) => (
-          <Goblin key={id} id={id} onHit={goblinHit} onLeave={dismissGoblin} />
-        ))}
-      </div>
+      {raided && <Horde onHit={goblinHit} onCollapse={goblinCollapse} onLeave={endRaid} />}
 
       <div className="fixed bottom-16 right-4 z-30 flex flex-col items-end gap-2 text-[var(--text-primary)]">
         {armed && (
@@ -253,10 +262,10 @@ export default function Arsenal() {
             ))}
             <button
               type="button"
-              aria-label="Release a goblin"
-              title="Release a goblin"
-              disabled={goblins.length >= MAX_GOBLINS}
-              onClick={() => setGoblins((current) => [...current, crypto.randomUUID()])}
+              aria-label="Release the goblin horde"
+              title="Release the goblin horde"
+              disabled={raided}
+              onClick={() => setRaided(true)}
               className="inline-flex h-12 w-12 items-center justify-center border-l border-[var(--border-subtle)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
             >
               <GoblinFace />

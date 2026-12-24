@@ -5,6 +5,9 @@ export const BREAKABLE = `:is(main, footer) ${TARGETS}:not(${TARGETS} *, .fixed 
 const SHARDS = 6;
 const BURST_RADIUS = 18;
 
+// Stored in place of the holes once an element has collapsed.
+export const FALLEN = "fallen";
+
 // Overlapping circles [x, y, radius] in px that make up one hole.
 export const MARKS = {
   cannon: [[0, 0, 13], [9, -6, 8], [-8, 7, 8], [6, 9, 7], [-7, -8, 6]],
@@ -21,7 +24,7 @@ export const MARKS = {
     ),
   ],
   boomerang: [[-14, 9, 3], [-10, 3, 5], [-4, -2, 6.5], [4, -3, 6.5], [11, 1, 5], [15, 7, 3]],
-  goblin: [[0, 0, 7], [6, 4, 5], [-5, 5, 4]],
+  goblin: [[0, 0, 11], [9, 5, 7], [-8, 6, 6], [3, -9, 6]],
 };
 
 // Damage is kept as selectors rather than DOM changes so it survives React
@@ -34,7 +37,8 @@ export function selectorFor(element) {
 }
 
 // Each circle is its own small tile, which keeps long laser burns cheap to paint.
-export function holesCss([selector, holes]) {
+export function damageCss([selector, holes]) {
+  if (holes === FALLEN) return `${selector} { visibility: hidden !important; }`;
   const circles = holes.flatMap(({ weapon, x, y }) =>
     MARKS[weapon].map(([dx, dy, radius]) => {
       const size = radius * 2;
@@ -63,16 +67,44 @@ export function centerOf(element) {
 export const prefersReducedMotion = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function burst(layer, element, hole) {
+const isOnScreen = ({ left, right, top, bottom }) =>
+  right > 0 && left < innerWidth && bottom > 0 && top < innerHeight;
+
+// A clone of the element, clipped to one piece and laid exactly over the original.
+function addShard(layer, element, clipPath, transformOrigin) {
   const { left, top, width, height } = element.getBoundingClientRect();
   const { color, font, textAlign, mask } = getComputedStyle(element);
-  const x = (hole.x / 100) * width;
-  const y = (hole.y / 100) * height;
+  const shard = element.cloneNode(true);
+  Object.assign(shard.style, {
+    position: "absolute",
+    inset: "auto",
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+    maxWidth: "none",
+    margin: "0",
+    color,
+    font,
+    textAlign,
+    mask,
+    clipPath,
+    transformOrigin,
+  });
+  layer.append(shard);
+  return shard;
+}
+
+export function burst(layer, element, hole) {
+  const box = element.getBoundingClientRect();
+  if (!isOnScreen(box)) return;
+  const x = (hole.x / 100) * box.width;
+  const y = (hole.y / 100) * box.height;
 
   const ring = document.createElement("span");
   ring.className = "absolute size-10 rounded-full border-2 border-[var(--ibm-text-accent)]";
-  ring.style.left = `${left + x - 20}px`;
-  ring.style.top = `${top + y - 20}px`;
+  ring.style.left = `${box.left + x - 20}px`;
+  ring.style.top = `${box.top + y - 20}px`;
   layer.append(ring);
   ring.animate({ scale: [0.3, 1.3], opacity: [1, 0] }, { duration: 300, easing: "ease-out" })
     .onfinish = () => ring.remove();
@@ -83,25 +115,12 @@ export function burst(layer, element, hole) {
   };
 
   for (let i = 0; i < SHARDS; i++) {
-    const shard = element.cloneNode(true);
-    Object.assign(shard.style, {
-      position: "absolute",
-      inset: "auto",
-      left: `${left}px`,
-      top: `${top}px`,
-      width: `${width}px`,
-      height: `${height}px`,
-      maxWidth: "none",
-      margin: "0",
-      color,
-      font,
-      textAlign,
-      mask,
-      clipPath: `polygon(${x}px ${y}px, ${rim(i / SHARDS)}, ${rim((i + 1) / SHARDS)})`,
-      transformOrigin: `${x}px ${y}px`,
-    });
-    layer.append(shard);
-
+    const shard = addShard(
+      layer,
+      element,
+      `polygon(${x}px ${y}px, ${rim(i / SHARDS)}, ${rim((i + 1) / SHARDS)})`,
+      `${x}px ${y}px`
+    );
     const drift = Math.cos(((i + 0.5) / SHARDS) * 2 * Math.PI) * 36;
     const hop = 20 + Math.random() * 24;
     const spin = (Math.random() - 0.5) * 360;
@@ -116,4 +135,30 @@ export function burst(layer, element, hole) {
   }
 
   element.animate({ rotate: ["0deg", "1.2deg", "-0.8deg", "0.4deg", "0deg"] }, 350);
+}
+
+export function crumble(layer, element) {
+  if (!isOnScreen(element.getBoundingClientRect())) return;
+  const columns = 4;
+  const rows = 2;
+  for (let i = 0; i < columns * rows; i++) {
+    const left = ((i % columns) / columns) * 100;
+    const top = (Math.floor(i / columns) / rows) * 100;
+    const right = 100 - left - 100 / columns;
+    const bottom = 100 - top - 100 / rows;
+    const shard = addShard(
+      layer,
+      element,
+      `inset(${top}% ${right}% ${bottom}% ${left}%)`,
+      `${left + 50 / columns}% ${top + 50 / rows}%`
+    );
+    const drift = (Math.random() - 0.5) * 50;
+    const spin = (Math.random() - 0.5) * 70;
+    // The lower row gives way first and the upper one follows.
+    const delay = (rows - 1 - Math.floor(i / columns)) * 90 + Math.random() * 60;
+    shard.animate(
+      { transform: ["none", `translate(${drift}px, 170px) rotate(${spin}deg)`], opacity: [1, 0] },
+      { duration: 800, delay, easing: "cubic-bezier(0.5, 0, 0.9, 0.6)", fill: "forwards" }
+    ).onfinish = () => shard.remove();
+  }
 }

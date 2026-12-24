@@ -1,107 +1,95 @@
-import { useEffect, useRef } from "react";
-import { BREAKABLE, holeAt, prefersReducedMotion } from "./damage";
+const SKINS = [
+  { light: "#6fae4e", dark: "#4a7d35" },
+  { light: "#8a9a3c", dark: "#616e28" },
+  { light: "#4f9a6b", dark: "#357049" },
+];
 
-const HITS = 8;
-const SPEED = 0.28; // px per ms
-const NAVBAR_HEIGHT = 60;
-// Where the club lands inside the 40x44 drawing when facing right.
-const CLUB = { x: 39, y: 34 };
-
-const between = (min, max) => min + Math.random() * (max - min);
-const pick = (items) => items[Math.floor(Math.random() * items.length)];
-
-const isOnScreen = ({ left, right, top, bottom, width, height }) =>
-  width > 0 && height > 0 && right > 0 && left < innerWidth && bottom > NAVBAR_HEIGHT && top < innerHeight;
-
-function findPrey() {
-  const target = pick(
-    [...document.querySelectorAll(BREAKABLE)].filter((element) => isOnScreen(element.getBoundingClientRect()))
+function Leg({ name, color }) {
+  return (
+    <g data-part={`${name}Thigh`} stroke={color} strokeWidth="4.5">
+      <path d="M0 0 V7" />
+      <g transform="translate(0 7)">
+        <g data-part={`${name}Shin`}>
+          <path d="M0 0 V6" strokeWidth="3.5" />
+          <path d="M0 6.5 H4.5" strokeWidth="3" />
+        </g>
+      </g>
+    </g>
   );
-  if (!target) return null;
-
-  // Aim at the text itself rather than the empty space beside it.
-  const content = document.createRange();
-  content.selectNodeContents(target);
-  const box = pick([...content.getClientRects()].filter(isOnScreen)) ?? target.getBoundingClientRect();
-  const point = {
-    x: between(Math.max(box.left, 0), Math.min(box.right, innerWidth)),
-    y: between(Math.max(box.top, NAVBAR_HEIGHT), Math.min(box.bottom, innerHeight)),
-  };
-  return { target, point, hole: holeAt("goblin", target, point) };
 }
 
-export default function Goblin({ id, onHit, onLeave }) {
-  const bodyRef = useRef(null);
-  const drawingRef = useRef(null);
-  const clubRef = useRef(null);
-
-  useEffect(() => {
-    const calm = prefersReducedMotion();
-    let gone = false;
-    let at = { x: pick([-50, innerWidth + 10]), y: scrollY + innerHeight - 110 };
-
-    const walkTo = async (to, facing) => {
-      const translate = [at, to].map(({ x, y }) => `${x}px ${y}px`);
-      const duration = calm ? 0 : Math.hypot(to.x - at.x, to.y - at.y) / SPEED;
-      drawingRef.current.style.scale = `${facing} 1`;
-      bodyRef.current.style.translate = translate[1];
-      const waddle = drawingRef.current.animate(
-        { rotate: ["-7deg", "7deg"] },
-        { duration: 130, direction: "alternate", iterations: Infinity }
-      );
-      await bodyRef.current.animate({ translate }, duration).finished;
-      waddle.cancel();
-      at = to;
-    };
-
-    const raid = async () => {
-      for (let hit = 0; hit < HITS; hit++) {
-        const prey = findPrey();
-        if (!prey) break;
-
-        const { target, point, hole } = prey;
-        const facing = point.x + scrollX > at.x + 20 ? 1 : -1;
-        const reach = facing === 1 ? CLUB.x : 40 - CLUB.x;
-        await walkTo({ x: point.x + scrollX - reach, y: point.y + scrollY - CLUB.y }, facing);
-        if (gone) return;
-
-        await clubRef.current.animate({ rotate: ["0deg", "-60deg", "60deg"] }, { duration: 320, easing: "ease-in" }).finished;
-        if (gone) return;
-        if (target.isConnected) onHit(target, hole);
-
-        await clubRef.current.animate({ rotate: ["60deg", "0deg"] }, 260).finished;
-        if (gone) return;
-      }
-
-      const exit = pick([-1, 1]);
-      await walkTo({ x: exit === 1 ? innerWidth + 10 : -50, y: at.y }, exit);
-      if (!gone) onLeave(id);
-    };
-
-    raid();
-    return () => {
-      gone = true;
-    };
-  }, [id, onHit, onLeave]);
-
+function Arm({ name, color, children }) {
   return (
-    <div ref={bodyRef} className="absolute left-0 top-0" style={{ translate: "-50px 0px" }}>
-      <svg ref={drawingRef} width="40" height="44" viewBox="0 0 40 44" overflow="visible">
-        <path d="M13 35 h4 v8 h-5 Z M21 35 h4 v8 h-5 Z" fill="#198038" />
-        <path d="M11 24 H27 L28 37 H10 Z" fill="#8a3800" />
-        <path d="M10 12 L-1 7 L10 20 Z M28 12 L39 7 L28 20 Z" fill="#24a148" />
-        <ellipse cx="19" cy="15" rx="11" ry="10" fill="#42be65" />
-        <circle cx="17" cy="13" r="2.5" fill="#ffffff" />
-        <circle cx="25" cy="13" r="2.5" fill="#ffffff" />
-        <circle cx="18" cy="13" r="1.2" fill="#161616" />
-        <circle cx="26" cy="13" r="1.2" fill="#161616" />
-        <path d="M15 19 Q21 23 26 18" fill="none" stroke="#161616" strokeWidth="1.5" strokeLinecap="round" />
-        <path d="M22 20.5 l1 -3 l1.5 2.6 Z" fill="#ffffff" />
-        <g ref={clubRef} style={{ transformOrigin: "25px 27px" }} strokeLinecap="round">
-          <path d="M28 25 L37 19" stroke="#ba4e00" strokeWidth="6" />
-          <path d="M22 28 L28 25" stroke="#42be65" strokeWidth="4" />
+    <g data-part={`${name}Arm`} stroke={color} strokeWidth="4">
+      <path d="M0 0 V7" />
+      <g transform="translate(0 7)">
+        <g data-part={`${name}Forearm`}>
+          {children}
+          <path d="M0 0 V7" strokeWidth="3.5" />
         </g>
-      </svg>
-    </div>
+      </g>
+    </g>
+  );
+}
+
+// Drawn facing right with the feet at the origin. Every joint is a `data-part`
+// group sitting on its pivot, so goblinPose only has to rotate it.
+export default function Goblin({ variant }) {
+  const { light, dark } = SKINS[variant % SKINS.length];
+  return (
+    <svg
+      width="80"
+      height="80"
+      viewBox="-40 -64 80 80"
+      overflow="visible"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+      className="absolute left-0 top-0 hidden"
+    >
+      <ellipse data-part="shadow" rx="12" ry="2.5" fill="#000000" opacity="0.2" />
+      <g data-part="body">
+        <g transform="translate(-2 -14)"><Leg name="far" color={dark} /></g>
+        <g data-part="torso">
+          <g transform="translate(6 -26)"><Arm name="far" color={dark} /></g>
+        </g>
+        <g transform="translate(2 -14)"><Leg name="near" color={light} /></g>
+        <g data-part="torsoFront">
+          <path d="M-7 -13 C-11 -22 -5 -31 4 -30 C11 -28 11 -18 8 -13 Z" fill={light} />
+          <path d="M-6 -20 C-7 -24 -4 -28 0 -29" stroke={dark} strokeWidth="1.5" />
+          <path d="M-8 -17 L9 -16 L10 -8 L5 -11 L2 -7 L-2 -11 L-7 -7 Z" fill="#6b3f1d" />
+          <g transform="translate(6 -28)">
+            <g data-part="head">
+              <g transform="translate(1 -8)">
+                <path data-part="farEar" d="M0 -2 L-11 -9 L-1 3 Z" fill={dark} />
+              </g>
+              <g transform="translate(2 -1)">
+                <path data-part="jaw" d="M-1 -1 L10 -1 L8 3.5 L1 3.5 Z" fill={dark} />
+              </g>
+              <path d="M-5 -6 C-5 -14 5 -17 11 -12 C13 -10 13 -8 19 -5 C16 -2 12 -2 11 -1 L0 0 C-4 -1 -5 -3 -5 -6 Z" fill={light} />
+              <path d="M5 -1 L6 1.8 L7 -1 Z M9 -1 L10 1.5 L11 -1 Z" fill="#fff8e1" />
+              <g transform="translate(8 -9)">
+                <g data-part="eye">
+                  <ellipse rx="2.6" ry="2.2" fill="#ffd54a" />
+                  <circle cx="0.8" r="1" fill="#161616" />
+                </g>
+              </g>
+              <path d="M4 -13 L11 -10.8" stroke={dark} strokeWidth="1.8" />
+              <g transform="translate(-1 -7)">
+                <path data-part="nearEar" d="M1 -3 L-15 -8 L0 4 Z" fill={light} stroke={dark} strokeWidth="0.8" />
+              </g>
+            </g>
+          </g>
+          <g transform="translate(1 -26)">
+            <Arm name="near" color={light}>
+              <g transform="translate(0 7) rotate(-75)">
+                <path d="M0 -3 V12" stroke="#7a4a21" strokeWidth="3" />
+                <path d="M0 9 V15" stroke="#5c3515" strokeWidth="7" />
+              </g>
+            </Arm>
+          </g>
+        </g>
+      </g>
+    </svg>
   );
 }
