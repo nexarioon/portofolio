@@ -11,10 +11,12 @@ import {
   prefersReducedMotion,
   selectorFor,
 } from "./damage";
-import Horde from "./Horde";
+import Raid from "./Raid";
 import { WEAPONS, createBeam, dropEmber } from "./weapons";
 
 const STORAGE_KEY = "portfolio-weapon-damage";
+// A hundred goblins would otherwise bury the page in shards.
+const MAX_DEBRIS = 72;
 const BURN_STEP = 6;
 const BURN_GRID = 3;
 const BURN_INTERVAL_MS = 80;
@@ -83,7 +85,9 @@ export default function Arsenal() {
   }, [damage]);
 
   const goblinHit = useCallback((target, hole) => {
-    if (!prefersReducedMotion()) burst(layerRef.current, target, hole);
+    if (!prefersReducedMotion() && layerRef.current.childElementCount < MAX_DEBRIS) {
+      burst(layerRef.current, target, hole);
+    }
     setDamage((current) => addHoles(current, [{ selector: selectorFor(target), hole }]));
   }, []);
 
@@ -238,7 +242,7 @@ export default function Arsenal() {
         className="pointer-events-none fixed inset-0 z-30 overflow-hidden text-[var(--text-primary)]"
       />
 
-      {raided && <Horde onHit={goblinHit} onCollapse={goblinCollapse} onLeave={endRaid} />}
+      {raided && <Raid onHit={goblinHit} onCollapse={goblinCollapse} onLeave={endRaid} />}
 
       <div className="fixed bottom-16 right-4 z-30 flex flex-col items-end gap-2 text-[var(--text-primary)]">
         {armed && (

@@ -3,14 +3,17 @@ import { BREAKABLE, holeAt, prefersReducedMotion } from "./damage";
 import Goblin from "./Goblin";
 import { CHEER_SECONDS, IMPACT_SECONDS, SWING_SECONDS, applyPose, poseFor } from "./goblinPose";
 
-const SIZE = 10;
-const PERSONAL_SPACE = 34;
+const SIZE = 100;
+const PERSONAL_SPACE = 26;
+// How far past the edge of the page or screen a goblin is fully out of sight.
+const OUT_OF_SIGHT = 170;
 // Where the club lands relative to the feet when facing right.
 const REACH = { x: 27, y: -8 };
 
 const between = (min, max) => min + Math.random() * (max - min);
 const pick = (items) => items[Math.floor(Math.random() * items.length)];
 const pageWidth = () => document.documentElement.clientWidth;
+const isOffstage = ({ mode }) => mode === "wait" || mode === "gone";
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 function centerOnPage(element) {
@@ -30,7 +33,7 @@ function isStanding(element) {
 
 function toughness(element) {
   const { width, height } = element.getBoundingClientRect();
-  return Math.min(8, 2 + Math.floor((width * height) / 25000));
+  return Math.min(24, 8 + Math.floor((width * height) / 9000));
 }
 
 // Aims at the text itself rather than the empty space beside it.
@@ -43,13 +46,15 @@ function pointOn(element) {
 
 function createGoblin(index) {
   const fromLeft = index % 2 === 0;
+  const roominess = Math.min(1, Math.max(0.7, pageWidth() / 1000));
   return {
+    variant: index,
     territory: (index + 0.5) / SIZE,
     mode: "wait",
     clock: 0,
     age: between(0, 10),
-    delay: index * 0.12 + between(0, 0.25),
-    x: fromLeft ? between(-90, -40) : pageWidth() + between(40, 90),
+    delay: index * 0.035 + between(0, 0.3),
+    x: fromLeft ? -OUT_OF_SIGHT : pageWidth() + OUT_OF_SIGHT,
     y: scrollY + innerHeight * between(0.25, 0.95),
     vx: 0,
     vy: 0,
@@ -58,7 +63,7 @@ function createGoblin(index) {
     side: fromLeft ? 1 : -1,
     turn: fromLeft ? 1 : -1,
     tilt: 0,
-    scale: between(0.85, 1.2),
+    scale: between(1.7, 2.4) * roominess,
     pace: between(0.85, 1.2),
     leaps: false,
     target: null,
@@ -78,11 +83,20 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
     const goblins = drawings.map((_, index) => createGoblin(index));
     const wounds = new Map();
     const fallen = new Set();
+    let herald = null;
+    let survey = null;
     let frame;
     let last;
 
-    const standing = () =>
-      [...document.querySelectorAll(BREAKABLE)].filter((element) => !fallen.has(element) && isStanding(element));
+    // Measured at most once per frame, however many goblins ask.
+    const standing = () => {
+      survey ??= [...document.querySelectorAll(BREAKABLE)]
+        .filter(isStanding)
+        .map((element) => ({ element, ...centerOnPage(element) }));
+      return survey.filter(({ element }) => !fallen.has(element));
+    };
+
+    const centerStage = () => ({ x: pageWidth() / 2, y: scrollY + innerHeight * 0.7 });
 
     const enter = (goblin, mode) => {
       goblin.mode = mode;
@@ -95,13 +109,12 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
       if (goblin.territory !== null) {
         const home = all[Math.floor(goblin.territory * all.length)];
         goblin.territory = null;
-        return home;
+        return home?.element;
       }
       const claimed = new Set(goblins.map(({ target }) => target));
-      const free = all.filter((element) => !claimed.has(element));
+      const free = all.filter(({ element }) => !claimed.has(element));
       const nearest = (free.length > 0 ? free : all)
-        .map((element) => ({ element, away: distance(centerOnPage(element), goblin) }))
-        .sort((a, b) => a.away - b.away)
+        .sort((a, b) => distance(a, goblin) - distance(b, goblin))
         .slice(0, 3);
       return pick(nearest)?.element;
     };
@@ -124,8 +137,15 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
 
     const flee = (goblin) => {
       const side = goblin.x > pageWidth() / 2 ? 1 : -1;
-      goblin.goal = { x: side === 1 ? pageWidth() + 60 : -60, y: goblin.y + between(-60, 60) };
+      goblin.goal = { x: side === 1 ? pageWidth() + OUT_OF_SIGHT : -OUT_OF_SIGHT, y: goblin.y + between(-60, 60) };
       enter(goblin, "flee");
+    };
+
+    // Once nothing is left, the goblin nearest the middle of the screen stays behind.
+    const retire = (goblin) => {
+      herald ??= goblins.reduce((a, b) => (distance(a, centerStage()) < distance(b, centerStage()) ? a : b));
+      if (goblin === herald) enter(goblin, "linger");
+      else flee(goblin);
     };
 
     // Returns true on arrival.
@@ -141,14 +161,15 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
       const pace = Math.min(away * 5 + 25, (170 + Math.min(630, away * 0.6)) * goblin.pace);
       const sway = away > 80 ? Math.sin(goblin.age * 2.3) * 0.25 : 0;
       const heading = Math.atan2(goal.y - goblin.y, goal.x - goblin.x) + sway;
+      const space = PERSONAL_SPACE * goblin.scale;
       let pushX = 0;
       let pushY = 0;
       if (away > 50) {
         for (const other of goblins) {
           const gap = distance(other, goblin);
-          if (other === goblin || gap === 0 || gap > PERSONAL_SPACE) continue;
-          pushX += ((goblin.x - other.x) / gap) * (PERSONAL_SPACE - gap) * 5;
-          pushY += ((goblin.y - other.y) / gap) * (PERSONAL_SPACE - gap) * 5;
+          if (other === goblin || isOffstage(other) || gap === 0 || gap > space) continue;
+          pushX += ((goblin.x - other.x) / gap) * (space - gap) * 5;
+          pushY += ((goblin.y - other.y) / gap) * (space - gap) * 5;
         }
       }
       const grip = 1 - Math.exp(-(away < 60 ? 14 : 5) * dt);
@@ -157,7 +178,7 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
       goblin.x += goblin.vx * dt;
       goblin.y += goblin.vy * dt;
       goblin.speed = Math.hypot(goblin.vx, goblin.vy);
-      goblin.phase += (goblin.speed * dt) / (7 + goblin.speed / 28);
+      goblin.phase += (goblin.speed * dt) / ((7 + goblin.speed / 28) * Math.sqrt(goblin.scale));
       if (Math.abs(goblin.vx) > 30 && away > 40) goblin.side = Math.sign(goblin.vx);
       return false;
     };
@@ -195,7 +216,12 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
       cheer(goblin) {
         if (goblin.clock < CHEER_SECONDS) return;
         if (standing().length > 0) hunt(goblin);
-        else flee(goblin);
+        else retire(goblin);
+      },
+      linger(goblin, dt) {
+        goblin.goal = centerStage();
+        const isAlone = goblins.every((other) => other === goblin || other.mode === "gone");
+        if (moveTowardGoal(goblin, dt) && isAlone) enter(goblin, "gone");
       },
       flee(goblin, dt) {
         if (moveTowardGoal(goblin, dt)) enter(goblin, "gone");
@@ -203,12 +229,16 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
       gone() {},
     };
 
-    const draw = (goblin, { svg, parts }, dt) => {
+    const draw = (goblin, { svg, parts }, dt, screenTop) => {
       const climb = goblin.speed > 40 ? Math.atan2(goblin.vy, Math.abs(goblin.vx)) * 35 : 0;
       goblin.tilt += (climb - goblin.tilt) * (1 - Math.exp(-8 * dt));
       goblin.turn += (goblin.side - goblin.turn) * (1 - Math.exp(-16 * dt));
       const { x, y, turn, scale } = goblin;
-      svg.style.display = goblin.mode === "wait" || goblin.mode === "gone" ? "none" : "block";
+      const isInView = y > screenTop && y < screenTop + innerHeight + OUT_OF_SIGHT;
+      const isHidden = !isInView || isOffstage(goblin);
+      svg.style.display = isHidden ? "none" : "block";
+      if (isHidden) return;
+      svg.style.zIndex = Math.round(y);
       svg.style.transformOrigin = "40px 64px";
       svg.style.transform = `translate(${x - 40}px, ${y - 64}px) scale(${turn * scale}, ${scale})`;
       applyPose(parts, poseFor(calm ? { ...goblin, mode: "run" } : goblin), goblin);
@@ -217,13 +247,15 @@ export default function Horde({ onHit, onCollapse, onLeave }) {
     const tick = (now) => {
       const dt = Math.min(0.05, (now - (last ?? now)) / 1000);
       last = now;
-      goblins.forEach((goblin, index) => {
+      survey = null;
+      const screenTop = scrollY;
+      for (const goblin of goblins) {
         goblin.clock += dt;
         goblin.age += dt;
         behaviours[goblin.mode](goblin, dt);
-        draw(goblin, drawings[index], dt);
-      });
-      if (goblins.every(({ mode }) => mode === "gone")) onLeave();
+      }
+      goblins.forEach((goblin, index) => draw(goblin, drawings[index], dt, screenTop));
+      if (herald?.mode === "gone") onLeave({ variant: herald.variant, scale: herald.scale, y: herald.y - scrollY });
       else frame = requestAnimationFrame(tick);
     };
 
