@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { IconRestore } from "@tabler/icons-react";
 
-const STORAGE_KEY = "portfolio-broken";
-const BREAKABLE = ":is(h1, h2, h3, p, a, button, img, li:not(:has(> a, > button)))";
-const FLIGHT_MS = 320;
-const SHARD_COLUMNS = 4;
-const SHARD_ROWS = 2;
+const STORAGE_KEY = "portfolio-damage";
+const TARGETS = ":is(h1, h2, h3, p, a, button, img, li)";
+// Outermost match only, so a hole in a card cuts through everything on it.
+const BREAKABLE = `${TARGETS}:not(${TARGETS} *)`;
+const FLIGHT_MS = 420;
+const SHARDS = 6;
+const CRATER_RADIUS = 18;
+
+// Overlapping circles [x, y, radius] in px that give a hole its ragged edge.
+const CRATER = [
+  [0, 0, 13],
+  [9, -6, 8],
+  [-8, 7, 8],
+  [6, 9, 7],
+  [-7, -8, 6],
+];
 
 const AIM_CSS = `
   :is(main, footer), :is(main, footer) * { cursor: crosshair !important; }
-  :is(main, footer) ${BREAKABLE}:hover:not(:has(${BREAKABLE}:hover)) {
+  :is(main, footer) ${BREAKABLE}:hover {
     outline: 1px dashed var(--ibm-text-accent);
     outline-offset: -1px;
   }
@@ -25,31 +35,59 @@ function selectorFor(element) {
   return `${selectorFor(parent)} > :nth-child(${position})`;
 }
 
+function holesCss([selector, holes]) {
+  const circles = holes.flatMap(({ x, y }) =>
+    CRATER.map(
+      ([dx, dy, radius]) =>
+        `radial-gradient(circle ${radius}px at calc(${x}% + ${dx}px) calc(${y}% + ${dy}px), transparent 95%, black)`
+    )
+  );
+  return `${selector} { mask: ${circles.join(", ")}; mask-composite: intersect; }`;
+}
+
 function centerOf(element) {
   const { left, top, width, height } = element.getBoundingClientRect();
   return { x: left + width / 2, y: top + height / 2 };
 }
 
-function shatter(element, layer) {
-  const { left, top, width, height } = element.getBoundingClientRect();
-  const { color, font, textAlign } = getComputedStyle(element);
+function lob(layer, from, to) {
+  const ball = document.createElement("span");
+  ball.className = "absolute -left-1.5 -top-1.5 size-3 rounded-full bg-[var(--text-primary)]";
+  layer.append(ball);
 
-  // Damage selectors don't match inside the effects layer, so copy it onto the clone.
-  const clone = element.cloneNode(true);
-  const originals = element.querySelectorAll("*");
-  clone.querySelectorAll("*").forEach((node, i) => {
-    node.style.visibility = getComputedStyle(originals[i]).visibility;
+  const height = Math.min(140, Math.hypot(to.x - from.x, to.y - from.y) * 0.25);
+  const path = Array.from({ length: 13 }, (_, i) => {
+    const t = i / 12;
+    const x = from.x + (to.x - from.x) * t;
+    const y = from.y + (to.y - from.y) * t - height * 4 * t * (1 - t);
+    return { transform: `translate(${x}px, ${y}px)` };
   });
+  const flight = ball.animate(path, FLIGHT_MS);
+  flight.onfinish = () => ball.remove();
+  return flight.finished;
+}
 
-  const cellWidth = 100 / SHARD_COLUMNS;
-  const cellHeight = 100 / SHARD_ROWS;
-  for (let i = 0; i < SHARD_COLUMNS * SHARD_ROWS; i++) {
-    const column = i % SHARD_COLUMNS;
-    const row = Math.floor(i / SHARD_COLUMNS);
-    const x = column * cellWidth;
-    const y = row * cellHeight;
+function burst(layer, element, hole) {
+  const { left, top, width, height } = element.getBoundingClientRect();
+  const { color, font, textAlign, mask } = getComputedStyle(element);
+  const x = (hole.x / 100) * width;
+  const y = (hole.y / 100) * height;
 
-    const shard = clone.cloneNode(true);
+  const ring = document.createElement("span");
+  ring.className = "absolute size-10 rounded-full border-2 border-[var(--ibm-text-accent)]";
+  ring.style.left = `${left + x - 20}px`;
+  ring.style.top = `${top + y - 20}px`;
+  layer.append(ring);
+  ring.animate({ scale: [0.3, 1.3], opacity: [1, 0] }, { duration: 300, easing: "ease-out" })
+    .onfinish = () => ring.remove();
+
+  const rim = (turn) => {
+    const angle = turn * 2 * Math.PI;
+    return `${x + CRATER_RADIUS * Math.cos(angle)}px ${y + CRATER_RADIUS * Math.sin(angle)}px`;
+  };
+
+  for (let i = 0; i < SHARDS; i++) {
+    const shard = element.cloneNode(true);
     Object.assign(shard.style, {
       position: "absolute",
       inset: "auto",
@@ -62,33 +100,40 @@ function shatter(element, layer) {
       color,
       font,
       textAlign,
-      clipPath: `inset(${y}% ${100 - x - cellWidth}% ${100 - y - cellHeight}% ${x}%)`,
-      transformOrigin: `${x + cellWidth / 2}% ${y + cellHeight / 2}%`,
+      mask,
+      clipPath: `polygon(${x}px ${y}px, ${rim(i / SHARDS)}, ${rim((i + 1) / SHARDS)})`,
+      transformOrigin: `${x}px ${y}px`,
     });
     layer.append(shard);
 
-    const drift = (column - (SHARD_COLUMNS - 1) / 2) * 12;
-    const fall = 40 + Math.random() * 40;
-    const spin = (Math.random() - 0.5) * 24;
+    const drift = Math.cos(((i + 0.5) / SHARDS) * 2 * Math.PI) * 36;
+    const hop = 20 + Math.random() * 24;
+    const spin = (Math.random() - 0.5) * 360;
     shard.animate(
-      { transform: `translate(${drift}px, ${fall}px) rotate(${spin}deg)`, opacity: 0 },
-      { duration: 500, easing: "ease-in", fill: "forwards" }
+      [
+        { transform: "none", easing: "ease-out" },
+        { transform: `translate(${drift}px, ${-hop}px) rotate(${spin / 2}deg)`, opacity: 1, offset: 0.35, easing: "ease-in" },
+        { transform: `translate(${drift * 2}px, 90px) rotate(${spin}deg)`, opacity: 0 },
+      ],
+      750
     ).onfinish = () => shard.remove();
   }
+
+  element.animate({ rotate: ["0deg", "1.2deg", "-0.8deg", "0.4deg", "0deg"] }, 350);
 }
 
 export default function Cannon() {
   const [armed, setArmed] = useState(false);
-  const [broken, setBroken] = useState(
-    () => JSON.parse(sessionStorage.getItem(STORAGE_KEY)) ?? []
+  const [damage, setDamage] = useState(
+    () => JSON.parse(sessionStorage.getItem(STORAGE_KEY)) ?? {}
   );
   const buttonRef = useRef(null);
   const barrelRef = useRef(null);
   const layerRef = useRef(null);
 
   useEffect(() => {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(broken));
-  }, [broken]);
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(damage));
+  }, [damage]);
 
   useEffect(() => {
     if (!armed) return;
@@ -101,26 +146,22 @@ export default function Cannon() {
 
     const fire = async (target, impact) => {
       const selector = selectorFor(target);
-      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const { left, top, width, height } = target.getBoundingClientRect();
+      const hole = {
+        x: ((impact.x - left) / width) * 100,
+        y: ((impact.y - top) / height) * 100,
+      };
       aim(impact);
 
-      if (!reducedMotion) {
-        const origin = centerOf(buttonRef.current);
-        const ball = document.createElement("span");
-        ball.className = "absolute -left-1.5 -top-1.5 size-3 rounded-full bg-[var(--text-primary)]";
-        layerRef.current.append(ball);
-        await ball.animate(
-          [origin, impact].map(({ x, y }) => ({ transform: `translate(${x}px, ${y}px)` })),
-          FLIGHT_MS
-        ).finished;
-        ball.remove();
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        buttonRef.current.animate({ scale: [1, 0.85, 1.08, 1] }, 260);
+        await lob(layerRef.current, centerOf(buttonRef.current), impact);
+        burst(layerRef.current, target, hole);
       }
-
-      // An earlier shot may have already broken this element or its parent.
-      if (getComputedStyle(target).visibility === "hidden") return;
-      if (!reducedMotion) shatter(target, layerRef.current);
-      // Two shots can land in the same frame, so the check above needs this applied now.
-      flushSync(() => setBroken((selectors) => [...selectors, selector]));
+      setDamage((current) => ({
+        ...current,
+        [selector]: [...(current[selector] ?? []), hole],
+      }));
     };
 
     const onPointerMove = (event) => aim({ x: event.clientX, y: event.clientY });
@@ -153,7 +194,7 @@ export default function Cannon() {
   return (
     <>
       <style>
-        {broken.map((selector) => `${selector} { visibility: hidden !important; }`).join("\n")}
+        {Object.entries(damage).map(holesCss).join("\n")}
         {armed && AIM_CSS}
       </style>
 
@@ -164,10 +205,10 @@ export default function Cannon() {
       />
 
       <div className="fixed bottom-16 right-4 z-30 flex border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--text-primary)]">
-        {broken.length > 0 && (
+        {Object.keys(damage).length > 0 && (
           <button
             type="button"
-            onClick={() => setBroken([])}
+            onClick={() => setDamage({})}
             className="inline-flex h-12 items-center gap-2 border-r border-[var(--border-subtle)] px-4 text-sm hover:bg-[var(--surface-hover)]"
           >
             <IconRestore size={18} stroke={1.5} /> Repair
